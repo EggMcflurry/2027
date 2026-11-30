@@ -2,7 +2,7 @@
 <html lang="sv">
 <head>
   <meta charset="UTF-8">
-  <title>Salongen - Le Grand Soir</title>
+  <title>TV-Skärm - Nyårs-Arcade 8-Bit</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -11,26 +11,37 @@
     <div class="tricolore-bar"></div>
 
     <div id="lobby-view">
-      <div class="subtitle">Bienvenue au Salon</div>
-      <h2>KOD: <span id="room-code" style="color: var(--red); font-size: 2.8rem; text-decoration: underline;">----</span></h2>
-      <p>Gå in på mobilen och skriv in koden för att ta plats vid bordet.</p>
+      <div class="subtitle">★ PLAYER SELECT ★</div>
+      <h2>RUMSKOD: <span id="room-code" style="color: var(--green); font-size: 2rem;">----</span></h2>
+      <p>GÅ IN PÅ MOBILEN OCH SKRIV IN KODEN!</p>
       <div class="player-grid" id="player-list"></div>
-      <button class="btn" id="start-btn" onclick="startNextGame()" disabled>VÄNTAR PÅ GÄSTER...</button>
+      <button class="btn" id="start-btn" onclick="startGame()" disabled>WAITING FOR PLAYERS...</button>
     </div>
 
     <div id="game-view" style="display:none;">
-      <div class="subtitle" id="game-sub">Épreuve</div>
+      <div class="subtitle" id="game-sub">STAGE 1</div>
       <h2 id="game-title">SPELTITEL</h2>
       <p id="game-desc">Beskrivning</p>
-      <div id="game-arena"></div>
+      <div id="game-arena" class="arena-box"></div>
     </div>
 
     <div id="result-view" style="display:none;">
-      <div class="subtitle">Les Résultats</div>
-      <h2>🥂 SANTÉ & STRAFFKLUNKAR 🥂</h2>
+      <div class="subtitle">★ STAGE CLEAR ★</div>
+      <h2>🍻 SKÅL & KLUNKAR 🍻</h2>
       <div id="drink-summary" class="drink-alert"></div>
       <div id="scoreboard" style="margin: 20px 0;"></div>
-      <button class="btn" onclick="startNextGame()">NÄSTA UTMANING ➡️</button>
+      <div style="display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:8px;">
+        <button class="btn" onclick="startGame()">NEXT STAGE ➡️</button>
+        <select id="pick-game">
+          <option value="AUTO">AUTO-ROTATION (1-6)</option>
+          <option value="FASTEST">1. FASTEST FINGER</option>
+          <option value="HIGHER_LOWER">2. HIGHER OR LOWER</option>
+          <option value="EMOJI_RACE">3. EMOJI RACE</option>
+          <option value="DONT_PRESS">4. DON'T PRESS BUTTON</option>
+          <option value="CLOSEST">5. CLOSEST WINS</option>
+          <option value="MEMORY">6. MEMORY RUSH</option>
+        </select>
+      </div>
     </div>
   </div>
 
@@ -39,16 +50,42 @@
     const roomCode = generateRoomCode();
     document.getElementById('room-code').innerText = roomCode;
 
-    let players = {};
-    let currentGameIndex = 0;
+    const GAME_ORDER = ['FASTEST', 'HIGHER_LOWER', 'EMOJI_RACE', 'DONT_PRESS', 'CLOSEST', 'MEMORY'];
+    let gamePointer = 0;
     let gameState = 'LOBBY';
-    let reactionGreenTime = 0;
+    let players = {};
+    let roundTimer = null;
 
-    const QUIZ_QUESTIONS = [
-      { q: "Vilket land firar nyår först i världen?", opts: ["Kiribati (Line Islands)", "Japan", "Nya Zeeland", "Australien"], correct: 0 },
-      { q: "Vad heter ABBAs klassiska nyårslåt?", opts: ["The Winner Takes It All", "Happy New Year", "Super Trouper", "Gimme! Gimme!"], correct: 1 },
-      { q: "Hur många vindruvor äter man vid tolvslaget i Spanien?", opts: ["10", "12", "24", "7"], correct: 1 },
-      { q: "Vilket djur representerar år 2027 i den kinesiska kalendern?", opts: ["Draken", "Geten / Fåret", "Hästen", "Ormen"], correct: 1 }
+    let reactionGreenAt = 0;
+    let hlCurrent = 50;
+    let hlNext = 50;
+    let currentEmojiRound = null;
+    let dontPressMode = 'FORBIDDEN';
+    let dontPressSafeColor = 'BLUE';
+    let currentClosestRound = null;
+    let memorySequence = [];
+
+    const EMOJI_CLUES = [
+      { emojis: '🚢❄️🧊💔', answers: ['titanic'], label: 'FILM' },
+      { emojis: '🧙‍♂️💍🌋', answers: ['sagan om ringen', 'lord of the rings', 'lotr'], label: 'FILM' },
+      { emojis: '🦁👑🌅', answers: ['lejonkungen', 'the lion king'], label: 'FILM' },
+      { emojis: '🕺🪩👑🇸🇪', answers: ['dancing queen', 'abba'], label: 'LÅT / ARTIST' },
+      { emojis: '🕷️🧑🏙️🕸️', answers: ['spiderman', 'spider-man', 'spindelmannen'], label: 'FILM / HJÄLTE' },
+      { emojis: '👻🔫🚫', answers: ['ghostbusters', 'spökjägarna'], label: 'FILM' }
+    ];
+
+    const CLOSEST_QUESTIONS = [
+      { q: 'HUR MÅNGA MINUTER ÄR DET PÅ ETT DYGN?', answer: 1440 },
+      { q: 'VILKET ÅR FÖLL BERLINMUREN?', answer: 1989 },
+      { q: 'HUR MÅNGA TANGENTER HAR ETT PIANO?', answer: 88 },
+      { q: 'HUR MÅNGA MIL MELLAN STOCKHOLM OCH PARIS?', answer: 155 }
+    ];
+
+    const MEMORY_SYMBOLS = [
+      { id: 'RED', icon: '🟥', name: 'RÖD' },
+      { id: 'BLUE', icon: '🟦', name: 'BLÅ' },
+      { id: 'YELLOW', icon: '🟨', name: 'GUL' },
+      { id: 'GREEN', icon: '🟩', name: 'GRÖN' }
     ];
 
     const channel = supabaseClient.channel(`room:${roomCode}`, {
@@ -62,212 +99,444 @@
           if (key !== 'HOST') {
             const p = state[key][0];
             if (!players[key]) {
-              players[key] = { id: key, name: p.name, score: 0, progress: 0 };
+              players[key] = { id: key, name: p.name, score: 0 };
             }
           }
         });
         renderLobby();
       })
       .on('broadcast', { event: 'player_action' }, ({ payload }) => {
-        handlePlayerAction(payload);
+        handleAction(payload);
       })
       .subscribe();
 
     function renderLobby() {
       const list = document.getElementById('player-list');
       const ids = Object.keys(players);
-      list.innerHTML = ids.map(id => `<div class="player-badge">🎩 ${players[id].name}</div>`).join('');
-      
+      list.innerHTML = ids.map(id => `<div class="player-badge">👾 ${players[id].name}</div>`).join('');
       const btn = document.getElementById('start-btn');
       if (ids.length >= 1) {
         btn.disabled = false;
-        btn.innerText = `C'EST PARTI ! (${ids.length} SPELARE)`;
+        btn.innerText = `PRESS START (${ids.length}P)`;
       }
     }
 
-    function showView(viewId) {
-      ['lobby-view', 'game-view', 'result-view'].forEach(id => {
-        document.getElementById(id).style.display = (id === viewId) ? 'block' : 'none';
+    function showView(id) {
+      ['lobby-view', 'game-view', 'result-view'].forEach(v => {
+        document.getElementById(v).style.display = v === id ? 'block' : 'none';
       });
     }
 
-    function startNextGame() {
-      const games = ['RACE', 'REACTION', 'QUIZ'];
-      const selectedGame = games[currentGameIndex % games.length];
-      currentGameIndex++;
-
+    function resetRoundPlayers() {
       Object.values(players).forEach(p => {
-        p.progress = 0;
-        p.reactedAt = null;
+        p.reactedMs = null;
         p.falseStart = false;
-        p.answer = null;
+        p.hlGuess = null;
+        p.pressedForbidden = false;
+        p.pressedSafe = false;
+        p.closestGuess = null;
+        p.memorySeq = null;
       });
+    }
 
+    function startGame() {
+      clearTimeout(roundTimer);
+      resetRoundPlayers();
       showView('game-view');
 
-      if (selectedGame === 'RACE') setupRaceGame();
-      if (selectedGame === 'REACTION') setupReactionGame();
-      if (selectedGame === 'QUIZ') setupQuizGame();
+      const picked = document.getElementById('pick-game')?.value || 'AUTO';
+      let nextGame;
+      if (picked !== 'AUTO') {
+        nextGame = picked;
+        document.getElementById('pick-game').value = 'AUTO';
+      } else {
+        nextGame = GAME_ORDER[gamePointer % GAME_ORDER.length];
+        gamePointer++;
+      }
+
+      if (nextGame === 'FASTEST') initFastestFinger();
+      if (nextGame === 'HIGHER_LOWER') initHigherLower();
+      if (nextGame === 'EMOJI_RACE') initEmojiRace();
+      if (nextGame === 'DONT_PRESS') initDontPress();
+      if (nextGame === 'CLOSEST') initClosestWins();
+      if (nextGame === 'MEMORY') initMemoryRush();
     }
 
-    function setupRaceGame() {
-      gameState = 'RACE';
-      document.getElementById('game-sub').innerText = 'Grand Prix de Minuit';
-      document.getElementById('game-title').innerText = '🏎️ NYÅRS-RALLYT';
-      document.getElementById('game-desc').innerText = 'Trampa växelvis VÄNSTER och HÖGER på mobilen för att nå mållinjen!';
+    // 1. FASTEST FINGER
+    function initFastestFinger() {
+      gameState = 'FASTEST_WAIT';
+      document.getElementById('game-sub').innerText = 'STAGE 1 / 6 • REFLEX';
+      document.getElementById('game-title').innerText = '⚡ FASTEST FINGER';
+      document.getElementById('game-desc').innerText = 'VÄNTA PÅ GRÖNT! TJUVSTART = STRAFFKLUNK.';
+      document.getElementById('game-arena').innerHTML = `
+        <div id="ff-box" style="background:var(--red); color:var(--white); padding:36px; border:4px solid var(--white); font-size:1.3rem;">
+          HOLD... (RÖD)
+        </div>
+      `;
+      channel.send({ type: 'broadcast', event: 'game_start', payload: { game: 'FASTEST' } });
 
-      const arena = document.getElementById('game-arena');
-      arena.innerHTML = `<div class="race-track">` +
-        Object.values(players).map(p => `
-          <div class="lane">
-            <div class="racer" id="racer-${p.id}" style="left: 0%">🏎️ ${p.name}</div>
-          </div>
-        `).join('') + `</div>`;
+      const delay = 2200 + Math.random() * 3800;
+      roundTimer = setTimeout(() => {
+        if (gameState !== 'FASTEST_WAIT') return;
+        gameState = 'FASTEST_GO';
+        reactionGreenAt = performance.now();
+        const box = document.getElementById('ff-box');
+        if (box) {
+          box.style.background = 'var(--green)';
+          box.style.color = 'var(--ink)';
+          box.innerText = 'GO!! TRYCK NU!!';
+        }
+        channel.send({ type: 'broadcast', event: 'fastest_go', payload: {} });
 
-      channel.send({ type: 'broadcast', event: 'game_start', payload: { game: 'RACE' } });
-    }
-
-    function setupReactionGame() {
-      gameState = 'REACTION_WAIT';
-      document.getElementById('game-sub').innerText = 'Duel au Soleil';
-      document.getElementById('game-title').innerText = '⚡ SNABBASTE HANDEN';
-      document.getElementById('game-desc').innerText = 'Vänta tills skylten blir GRÖN... Tjuvstart ger straffklunk!';
-      document.getElementById('game-arena').innerHTML = `<div id="tv-light" style="height:200px; background:var(--red); color:#FFFDF9; border:3px solid var(--ink); box-shadow:4px 4px 0 var(--ink); border-radius:14px; display:flex; align-items:center; justify-content:center; font-size:2.2rem; font-family:'Abril Fatface';">ATTENDEZ... (VÄNTA)</div>`;
-
-      channel.send({ type: 'broadcast', event: 'game_start', payload: { game: 'REACTION', status: 'WAIT' } });
-
-      const delay = 2500 + Math.random() * 4000;
-      setTimeout(() => {
-        if (gameState !== 'REACTION_WAIT') return;
-        gameState = 'REACTION_GO';
-        reactionGreenTime = performance.now();
-        const light = document.getElementById('tv-light');
-        light.style.background = 'var(--green)';
-        light.innerText = 'ALLEZ ! TRYCK NU !';
-        channel.send({ type: 'broadcast', event: 'reaction_go', payload: {} });
-
-        setTimeout(() => finishReactionGame(), 4000);
+        roundTimer = setTimeout(() => finishFastestFinger(), 4000);
       }, delay);
     }
 
-    function setupQuizGame() {
-      gameState = 'QUIZ';
-      const qObj = QUIZ_QUESTIONS[Math.floor(Math.random() * QUIZ_QUESTIONS.length)];
-      window.currentQuiz = qObj;
-
-      document.getElementById('game-sub').innerText = 'Culture Générale';
-      document.getElementById('game-title').innerText = '🍾 CHAMPAGNE-QUIZ';
-      document.getElementById('game-desc').innerText = qObj.q;
-      document.getElementById('game-arena').innerHTML = `<h3 id="quiz-timer" style="font-size:3.5rem; color:var(--red);">10</h3>`;
-
-      channel.send({
-        type: 'broadcast',
-        event: 'game_start',
-        payload: { game: 'QUIZ', question: qObj.q, options: qObj.opts }
-      });
-
-      let timeLeft = 10;
-      const timer = setInterval(() => {
-        timeLeft--;
-        const el = document.getElementById('quiz-timer');
-        if (el) el.innerText = timeLeft;
-        if (timeLeft <= 0) {
-          clearInterval(timer);
-          finishQuizGame();
-        }
-      }, 1000);
-    }
-
-    function handlePlayerAction({ playerId, action, value }) {
-      const p = players[playerId];
-      if (!p) return;
-
-      if (gameState === 'RACE' && action === 'STEP') {
-        p.progress = Math.min(100, p.progress + 4);
-        const racerEl = document.getElementById(`racer-${playerId}`);
-        if (racerEl) racerEl.style.left = `${p.progress * 0.85}%`;
-
-        if (p.progress >= 100) {
-          gameState = 'ROUND_OVER';
-          finishRaceGame(p);
-        }
-      }
-
-      if ((gameState === 'REACTION_WAIT' || gameState === 'REACTION_GO') && action === 'TAP') {
-        if (p.reactedAt || p.falseStart) return;
-        if (gameState === 'REACTION_WAIT') {
-          p.falseStart = true;
-        } else {
-          p.reactedAt = Math.round(performance.now() - reactionGreenTime);
-        }
-      }
-
-      if (gameState === 'QUIZ' && action === 'ANSWER') {
-        if (p.answer === null) p.answer = value;
-      }
-    }
-
-    function finishRaceGame(winner) {
-      winner.score += 100;
-      const sorted = Object.values(players).sort((a, b) => a.progress - b.progress);
-      const loser = sorted[0];
-      showResults(`🏆 <b>${winner.name}</b> vann Grand Prix och delar ut <b>3 klunkar</b>!<br>🐢 <b>${loser.name}</b> kom sist och tar <b>2 straffklunkar</b>!`);
-    }
-
-    function finishReactionGame() {
+    function finishFastestFinger() {
       if (gameState === 'ROUND_OVER') return;
       gameState = 'ROUND_OVER';
       const list = Object.values(players);
       const falseStarters = list.filter(p => p.falseStart).map(p => p.name);
-      const valid = list.filter(p => p.reactedAt !== null).sort((a, b) => a.reactedAt - b.reactedAt);
+      const valid = list.filter(p => p.reactedMs !== null).sort((a, b) => a.reactedMs - b.reactedMs);
 
       let msg = '';
       if (valid.length > 0) {
         valid[0].score += 100;
-        msg += `⚡ <b>${valid[0].name}</b> var snabbast (${valid[0].reactedAt} ms) och delar ut <b>3 klunkar</b>!<br>`;
+        msg += `🏆 <b>${valid[0].name}</b> SNABBAST (${valid[0].reactedMs} MS) – DELA UT <b>3 KLUNKAR</b>!<br>`;
       }
       if (falseStarters.length > 0) {
-        msg += `🚨 Tjuvstart av <b>${falseStarters.join(', ')}</b> – drick <b>2 straffklunkar</b> var!`;
-      } else if (valid.length > 1) {
-        const slowest = valid[valid.length - 1];
-        msg += `🐌 <b>${slowest.name}</b> var segast (${slowest.reactedAt} ms) och tar <b>2 klunkar</b>!`;
+        msg += `🚨 TJUVSTART: <b>${falseStarters.join(', ')}</b> – TA <b>2 STRAFFKLUNKAR</b>!<br>`;
       }
-      showResults(msg || 'Ingen tryckte! Alla höjer glasen och tar en klunk!');
+      if (valid.length > 1) {
+        const slowest = valid[valid.length - 1];
+        msg += `🐢 SEGST: <b>${slowest.name}</b> (${slowest.reactedMs} MS) – DRICK <b>2 KLUNKAR</b>!`;
+      }
+      endRound(msg || 'INGEN TRYCKTE! ALLA TAR 1 KLUNK.');
     }
 
-    function finishQuizGame() {
+    // 2. HIGHER OR LOWER
+    function initHigherLower() {
+      gameState = 'HL_GUESS';
+      hlCurrent = Math.floor(Math.random() * 80) + 10;
+      do {
+        hlNext = Math.floor(Math.random() * 99) + 1;
+      } while (hlNext === hlCurrent);
+
+      document.getElementById('game-sub').innerText = 'STAGE 2 / 6 • LUCK';
+      document.getElementById('game-title').innerText = '🃏 HIGHER OR LOWER';
+      document.getElementById('game-desc').innerText = 'BLIR NÄSTA TAL (1-99) HÖGRE ELLER LÄGRE?';
+      document.getElementById('game-arena').innerHTML = `
+        <div class="subtitle">CURRENT NUMBER</div>
+        <div class="big-number">${hlCurrent}</div>
+        <div id="hl-countdown" style="color:var(--blue); margin-top:8px;">TIME: 8S</div>
+      `;
+      channel.send({ type: 'broadcast', event: 'game_start', payload: { game: 'HIGHER_LOWER', current: hlCurrent } });
+
+      let sec = 8;
+      const iv = setInterval(() => {
+        sec--;
+        const el = document.getElementById('hl-countdown');
+        if (el) el.innerText = `TIME: ${sec}S`;
+        if (sec <= 0) {
+          clearInterval(iv);
+          finishHigherLower();
+        }
+      }, 1000);
+    }
+
+    function finishHigherLower() {
+      if (gameState === 'ROUND_OVER') return;
       gameState = 'ROUND_OVER';
-      const correctIdx = window.currentQuiz.correct;
-      const losers = [];
+      const actualDir = hlNext > hlCurrent ? 'HIGHER' : 'LOWER';
+      const dirLabel = actualDir === 'HIGHER' ? 'HÖGRE ⬆️' : 'LÄGRE ⬇️';
+
+      const right = [];
+      const wrong = [];
 
       Object.values(players).forEach(p => {
-        if (p.answer === correctIdx) {
+        if (p.hlGuess === actualDir) {
           p.score += 100;
+          right.push(p.name);
         } else {
-          losers.push(p.name);
+          wrong.push(p.name);
         }
       });
 
-      const correctText = window.currentQuiz.opts[correctIdx];
-      let msg = `Rätt svar var: <b>${correctText}</b><br><br>`;
-      if (losers.length > 0) {
-        msg += `❌ Fel svar av <b>${losers.join(', ')}</b> – ta <b>2 klunkar</b>!`;
-      } else {
-        msg += `🥂 Magnifique! Alla svarade rätt – skåla tillsammans!`;
-      }
-      showResults(msg);
+      let msg = `NÄSTA TAL VAR <b>${hlNext}</b> (${dirLabel} ÄN ${hlCurrent}).<br>`;
+      if (right.length > 0) msg += `✅ RÄTT: <b>${right.join(', ')}</b> (+100 PTS)!<br>`;
+      if (wrong.length > 0) msg += `🍺 FEL: <b>${wrong.join(', ')}</b> – DRICK <b>2 KLUNKAR</b>!`;
+      endRound(msg);
     }
 
-    function showResults(summaryHtml) {
+    // 3. EMOJI RACE
+    function initEmojiRace() {
+      gameState = 'EMOJI_RACE';
+      currentEmojiRound = EMOJI_CLUES[Math.floor(Math.random() * EMOJI_CLUES.length)];
+
+      document.getElementById('game-sub').innerText = 'STAGE 3 / 6 • PUZZLE';
+      document.getElementById('game-title').innerText = '🎬 EMOJI RACE';
+      document.getElementById('game-desc').innerText = `KATEGORI: ${currentEmojiRound.label}. SKRIV SVARET FÖRST!`;
+      document.getElementById('game-arena').innerHTML = `
+        <div class="big-emoji">${currentEmojiRound.emojis}</div>
+        <div id="emoji-status" style="color:var(--green);">FIRST RIGHT ANSWER WINS!</div>
+      `;
+      channel.send({ type: 'broadcast', event: 'game_start', payload: { game: 'EMOJI_RACE', label: currentEmojiRound.label } });
+
+      roundTimer = setTimeout(() => {
+        if (gameState !== 'EMOJI_RACE') return;
+        gameState = 'ROUND_OVER';
+        const sol = currentEmojiRound.answers[0].toUpperCase();
+        const allNames = Object.values(players).map(p => p.name);
+        endRound(`⌛ TIME OVER! SVARET VAR <b>${sol}</b>. ALLA (<b>${allNames.join(', ')}</b>) TAR <b>1 KLUNK</b>!`);
+      }, 15000);
+    }
+
+    // 4. DON'T PRESS THE BUTTON
+    function initDontPress() {
+      gameState = 'DONT_PRESS';
+      const scenarios = [
+        { mode: 'FORBIDDEN', title: '🚫 DON’T PRESS!', desc: 'RÖR INTE KNAPPEN! DEN SOM TRYCKER DRICKER.', prompt: 'RÖR INTE KNAPPEN!' },
+        { mode: 'SAFE_ONLY', title: '🎨 ONLY IF BLUE!', desc: 'TRYCK ENDAST OM SKÄRMEN ÄR BLÅ!', prompt: 'TRYCK BARA OM BLÅ!' },
+        { mode: 'PRESS_NOW', title: '🔥 PRESS NOW!', desc: 'ALLA MÅSTE TRYCKA INOM 5 SEKUNDER!', prompt: 'TRYCK INNAN TIDEN GÅR UT!' }
+      ];
+      const sc = scenarios[Math.floor(Math.random() * scenarios.length)];
+      dontPressMode = sc.mode;
+
+      document.getElementById('game-sub').innerText = 'STAGE 4 / 6 • TRAP';
+      document.getElementById('game-title').innerText = sc.title;
+      document.getElementById('game-desc').innerText = sc.desc;
+
+      let visualColor = 'var(--red)';
+      let visualText = sc.prompt;
+
+      if (sc.mode === 'SAFE_ONLY') {
+        const colors = ['RED', 'BLUE', 'YELLOW'];
+        const pick = colors[Math.floor(Math.random() * colors.length)];
+        dontPressSafeColor = pick;
+        visualColor = pick === 'BLUE' ? 'var(--blue)' : (pick === 'YELLOW' ? 'var(--gold)' : 'var(--red)');
+        visualText = pick === 'BLUE' ? 'SKÄRMEN ÄR BLÅ – TRYCK!' : `INTE BLÅ (${pick}) – HÅLL INNE!`;
+      } else if (sc.mode === 'PRESS_NOW') {
+        visualColor = 'var(--green)';
+      }
+
+      const darkText = (visualColor === 'var(--gold)' || visualColor === 'var(--green)' || visualColor === 'var(--blue)');
+
+      document.getElementById('game-arena').innerHTML = `
+        <div style="background:${visualColor}; color:${darkText ? 'var(--ink)' : 'var(--white)'}; padding:32px; border:4px solid var(--white); font-size:1.1rem;">
+          ${visualText}
+        </div>
+      `;
+
+      channel.send({ type: 'broadcast', event: 'game_start', payload: { game: 'DONT_PRESS', prompt: sc.prompt } });
+
+      roundTimer = setTimeout(() => {
+        if (gameState !== 'DONT_PRESS') return;
+        gameState = 'ROUND_OVER';
+        const drinkers = [];
+
+        Object.values(players).forEach(p => {
+          if (dontPressMode === 'FORBIDDEN' && p.pressedForbidden) {
+            drinkers.push(`${p.name} (TRYCKTE FÖRBJUDEN KNAPP)`);
+          } else if (dontPressMode === 'SAFE_ONLY') {
+            if (dontPressSafeColor === 'BLUE' && !p.pressedSafe) {
+              drinkers.push(`${p.name} (MISSADE BLÅTT)`);
+            } else if (dontPressSafeColor !== 'BLUE' && p.pressedForbidden) {
+              drinkers.push(`${p.name} (TRYCKTE PÅ FEL FÄRG)`);
+            } else {
+              p.score += 50;
+            }
+          } else if (dontPressMode === 'PRESS_NOW' && !p.pressedSafe) {
+            drinkers.push(`${p.name} (FÖR LÅNGSAM)`);
+          } else {
+            p.score += 50;
+          }
+        });
+
+        if (drinkers.length > 0) {
+          endRound(`🚨 STRAFFKLUNKAR (2 ST):<br>• ${drinkers.join('<br>• ')}`);
+        } else {
+          endRound(`🎆 PERFECT! ALLA KLARADE TESTET (+50 PTS)!`);
+        }
+      }, 5000);
+    }
+
+    // 5. CLOSEST WINS
+    function initClosestWins() {
+      gameState = 'CLOSEST';
+      currentClosestRound = CLOSEST_QUESTIONS[Math.floor(Math.random() * CLOSEST_QUESTIONS.length)];
+
+      document.getElementById('game-sub').innerText = 'STAGE 5 / 6 • ESTIMATE';
+      document.getElementById('game-title').innerText = '🎯 CLOSEST WINS';
+      document.getElementById('game-desc').innerText = currentClosestRound.q;
+      document.getElementById('game-arena').innerHTML = `
+        <p style="color:var(--blue);">SKRIV IN DIN SIFFRA PÅ MOBILEN!</p>
+        <div id="closest-timer" style="font-size:2.4rem; color:var(--red); margin-top:10px;">12</div>
+      `;
+      channel.send({ type: 'broadcast', event: 'game_start', payload: { game: 'CLOSEST', question: currentClosestRound.q } });
+
+      let sec = 12;
+      const iv = setInterval(() => {
+        sec--;
+        const el = document.getElementById('closest-timer');
+        if (el) el.innerText = sec;
+        if (sec <= 0) {
+          clearInterval(iv);
+          finishClosestWins();
+        }
+      }, 1000);
+    }
+
+    function finishClosestWins() {
+      if (gameState === 'ROUND_OVER') return;
+      gameState = 'ROUND_OVER';
+      const target = currentClosestRound.answer;
+      const entries = Object.values(players).map(p => ({
+        player: p,
+        guess: typeof p.closestGuess === 'number' ? p.closestGuess : null,
+        diff: typeof p.closestGuess === 'number' ? Math.abs(p.closestGuess - target) : Infinity
+      })).sort((a, b) => a.diff - b.diff);
+
+      let msg = `FACIT: <b>${target}</b>.<br>`;
+      if (entries.length > 0 && isFinite(entries[0].diff)) {
+        const best = entries[0];
+        best.player.score += 100;
+        msg += `🏆 NÄRMAST: <b>${best.player.name}</b> (${best.guess}, DIFF ${best.diff}) – DELA UT <b>3 KLUNKAR</b>!<br>`;
+      }
+      if (entries.length > 1) {
+        const worst = entries[entries.length - 1];
+        const guessText = worst.guess !== null ? worst.guess : 'INGET SVAR';
+        msg += `🐢 LÄNGST IFRÅN: <b>${worst.player.name}</b> (${guessText}) – TA <b>2 KLUNKAR</b>!`;
+      }
+      endRound(msg);
+    }
+
+    // 6. MEMORY RUSH
+    function initMemoryRush() {
+      gameState = 'MEMORY_SHOW';
+      memorySequence = [];
+      for (let i = 0; i < 4; i++) {
+        memorySequence.push(MEMORY_SYMBOLS[Math.floor(Math.random() * MEMORY_SYMBOLS.length)]);
+      }
+
+      document.getElementById('game-sub').innerText = 'STAGE 6 / 6 • MEMORY';
+      document.getElementById('game-title').innerText = '🧠 MEMORY RUSH';
+      document.getElementById('game-desc').innerText = 'MEMORERA SEKVENSEN I RÄTT ORDNING!';
+      document.getElementById('game-arena').innerHTML = `
+        <div class="seq-row">
+          ${memorySequence.map(s => `<div class="seq-chip">${s.icon}</div>`).join('')}
+        </div>
+        <p style="color:var(--gold);">DÖLJS OM 3.5 SEKUNDER...</p>
+      `;
+
+      channel.send({
+        type: 'broadcast',
+        event: 'game_start',
+        payload: {
+          game: 'MEMORY',
+          mode: 'MEMORIZE',
+          length: memorySequence.length,
+          symbols: MEMORY_SYMBOLS
+        }
+      });
+
+      roundTimer = setTimeout(() => {
+        if (gameState !== 'MEMORY_SHOW') return;
+        gameState = 'MEMORY_INPUT';
+        document.getElementById('game-arena').innerHTML = `
+          <div style="font-size:1.2rem; color:var(--green);">ÅTERGE SEKVENSEN NU!</div>
+          <p>10 SEKUNDER KVAR...</p>
+        `;
+        channel.send({
+          type: 'broadcast',
+          event: 'memory_input_start',
+          payload: { length: memorySequence.length, symbols: MEMORY_SYMBOLS }
+        });
+
+        roundTimer = setTimeout(() => finishMemoryRush(), 10000);
+      }, 3500);
+    }
+
+    function finishMemoryRush() {
+      if (gameState === 'ROUND_OVER') return;
+      gameState = 'ROUND_OVER';
+      const expectedIds = memorySequence.map(s => s.id).join(',');
+      const ok = [];
+      const fail = [];
+
+      Object.values(players).forEach(p => {
+        if ((p.memorySeq || []).join(',') === expectedIds) {
+          p.score += 100;
+          ok.push(p.name);
+        } else {
+          fail.push(p.name);
+        }
+      });
+
+      const seqIcons = memorySequence.map(s => s.icon).join(' ');
+      let msg = `RÄTT SEKVENS: ${seqIcons}<br>`;
+      if (ok.length > 0) msg += `🧠 RÄTT: <b>${ok.join(', ')}</b> (+100 PTS)!<br>`;
+      if (fail.length > 0) msg += `🍻 FEL: <b>${fail.join(', ')}</b> – TA <b>2 STRAFFKLUNKAR</b>!`;
+      endRound(msg);
+    }
+
+    function handleAction({ playerId, action, value }) {
+      const p = players[playerId];
+      if (!p) return;
+
+      if (action === 'FASTEST_TAP') {
+        if (gameState === 'FASTEST_WAIT') p.falseStart = true;
+        if (gameState === 'FASTEST_GO' && p.reactedMs === null) {
+          p.reactedMs = Math.round(performance.now() - reactionGreenAt);
+        }
+      }
+
+      if (action === 'HL_GUESS' && gameState === 'HL_GUESS') {
+        p.hlGuess = value;
+      }
+
+      if (action === 'EMOJI_GUESS' && gameState === 'EMOJI_RACE') {
+        const clean = String(value || '').trim().toLowerCase();
+        const hit = currentEmojiRound.answers.some(ans => clean.includes(ans) || (ans.includes(clean) && clean.length >= 3));
+        if (hit && gameState === 'EMOJI_RACE') {
+          gameState = 'ROUND_OVER';
+          clearTimeout(roundTimer);
+          p.score += 150;
+          const others = Object.values(players).filter(x => x.id !== p.id).map(x => x.name);
+          const extra = others.length ? `<br>🍺 ÖVRIGA (<b>${others.join(', ')}</b>) TAR <b>2 KLUNKAR</b>!` : '';
+          endRound(`⚡ <b>${p.name}</b> LÖSTE GÅTAN MED "<b>${value}</b>" OCH DELAR UT <b>3 KLUNKAR</b>!${extra}`);
+        }
+      }
+
+      if (action === 'DONT_PRESS_TAP' && gameState === 'DONT_PRESS') {
+        if (dontPressMode === 'FORBIDDEN') {
+          p.pressedForbidden = true;
+        } else if (dontPressMode === 'SAFE_ONLY') {
+          if (dontPressSafeColor === 'BLUE') p.pressedSafe = true;
+          else p.pressedForbidden = true;
+        } else if (dontPressMode === 'PRESS_NOW') {
+          p.pressedSafe = true;
+        }
+      }
+
+      if (action === 'CLOSEST_GUESS' && gameState === 'CLOSEST') {
+        const num = Number(value);
+        if (!Number.isNaN(num)) p.closestGuess = num;
+      }
+
+      if (action === 'MEMORY_SEQ' && gameState === 'MEMORY_INPUT') {
+        p.memorySeq = value;
+      }
+    }
+
+    function endRound(htmlSummary) {
       channel.send({ type: 'broadcast', event: 'round_over', payload: {} });
-      document.getElementById('drink-summary').innerHTML = summaryHtml;
+      document.getElementById('drink-summary').innerHTML = htmlSummary;
 
-      const board = Object.values(players)
+      const rows = Object.values(players)
         .sort((a, b) => b.score - a.score)
-        .map((p, i) => `<div style="margin:6px 0;">#${i + 1} <b>${p.name}</b> — ${p.score} pts</div>`)
+        .map((p, idx) => `<div style="margin:8px 0; font-size:0.75rem;">${idx + 1}. <b>${p.name}</b> .... ${p.score} PTS</div>`)
         .join('');
-      document.getElementById('scoreboard').innerHTML = `<h3>CLASSEMENT</h3>${board}`;
-
+      document.getElementById('scoreboard').innerHTML = `<h3>HIGH SCORES</h3>${rows}`;
       showView('result-view');
     }
   </script>
