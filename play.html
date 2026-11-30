@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Kontroll - Le Grand Soir</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <div class="card" id="join-screen">
+    <div class="tricolore-bar"></div>
+    <div class="subtitle">Le Grand Soir</div>
+    <h2>ANSLUT TILL BORDET</h2>
+    <input type="text" id="code-input" maxlength="4" placeholder="KOD (4 BOKST.)">
+    <input type="text" id="name-input" maxlength="12" placeholder="DITT NAMN">
+    <br>
+    <button class="btn" onclick="joinRoom()">ENTRER 🥂</button>
+  </div>
+
+  <div class="card" id="controller-screen" style="display:none;">
+    <div class="tricolore-bar"></div>
+    <h3 id="player-header">SPELARE</h3>
+    <div id="controller-area">
+      <p>Titta på stora skärmen! Väntar på att spelet ska börja...</p>
+    </div>
+  </div>
+
+  <script src="config.js"></script>
+  <script>
+    let channel = null;
+    let playerId = localStorage.getItem('nyar_player_id') || 'p_' + Math.random().toString(36).substr(2, 9);
+    localStorage.setItem('nyar_player_id', playerId);
+
+    let lastStep = 'RIGHT';
+
+    async function keepScreenAwake() {
+      try {
+        if ('wakeLock' in navigator) {
+          await navigator.wakeLock.request('screen');
+        }
+      } catch (e) {}
+    }
+
+    function joinRoom() {
+      const code = document.getElementById('code-input').value.trim().toUpperCase();
+      const name = document.getElementById('name-input').value.trim();
+      if (code.length !== 4 || !name) {
+        alert('Fyll i både 4-bokstavskoden och ditt namn!');
+        return;
+      }
+
+      keepScreenAwake();
+      document.getElementById('join-screen').style.display = 'none';
+      document.getElementById('controller-screen').style.display = 'block';
+      document.getElementById('player-header').innerText = `🎩 ${name.toUpperCase()}`;
+
+      channel = supabaseClient.channel(`room:${code}`, {
+        config: { presence: { key: playerId } }
+      });
+
+      channel
+        .on('broadcast', { event: 'game_start' }, ({ payload }) => renderController(payload))
+        .on('broadcast', { event: 'reaction_go' }, () => {
+          const pad = document.getElementById('react-pad');
+          if (pad) {
+            pad.style.background = 'var(--green)';
+            pad.innerText = 'ALLEZ ! TRYCK !';
+          }
+        })
+        .on('broadcast', { event: 'round_over' }, () => {
+          document.getElementById('controller-area').innerHTML = `<p>🥂 Titta på TV:n för att se vem som skålar!</p>`;
+        })
+        .subscribe(async (status) => {
+          if (status === 'SUBSCRIBED') {
+            await channel.track({ name });
+          }
+        });
+    }
+
+    function renderController(payload) {
+      const area = document.getElementById('controller-area');
+
+      if (payload.game === 'RACE') {
+        lastStep = 'RIGHT';
+        area.innerHTML = `
+          <p>Trampa växelvis VÄNSTER / HÖGER!</p>
+          <div class="tap-container">
+            <button class="tap-btn active-step" id="btn-LEFT" onclick="tapRace('LEFT')">⬅️ GAUCHE</button>
+            <button class="tap-btn" id="btn-RIGHT" onclick="tapRace('RIGHT')">DROITE ➡️</button>
+          </div>
+        `;
+      }
+
+      if (payload.game === 'REACTION') {
+        area.innerHTML = `
+          <div id="react-pad" class="reaction-pad" style="background: var(--red);" onclick="tapReaction()">
+            ATTENDEZ...
+          </div>
+        `;
+      }
+
+      if (payload.game === 'QUIZ') {
+        area.innerHTML = `<p><b>${payload.question}</b></p><div class="quiz-grid">` +
+          payload.options.map((opt, idx) => `
+            <button class="btn btn-secondary" onclick="answerQuiz(${idx}, this)">${opt}</button>
+          `).join('') + `</div>`;
+      }
+    }
+
+    function tapRace(side) {
+      if (side === lastStep) return;
+      lastStep = side;
+
+      document.getElementById('btn-LEFT').classList.toggle('active-step', side === 'RIGHT');
+      document.getElementById('btn-RIGHT').classList.toggle('active-step', side === 'LEFT');
+
+      if (navigator.vibrate) navigator.vibrate(25);
+      channel.send({ type: 'broadcast', event: 'player_action', payload: { playerId, action: 'STEP' } });
+    }
+
+    function tapReaction() {
+      if (navigator.vibrate) navigator.vibrate(60);
+      const pad = document.getElementById('react-pad');
+      pad.innerText = 'CLIC ! ⚡';
+      pad.onclick = null;
+      channel.send({ type: 'broadcast', event: 'player_action', payload: { playerId, action: 'TAP' } });
+    }
+
+    function answerQuiz(idx, btnEl) {
+      document.querySelectorAll('.quiz-grid button').forEach(b => b.disabled = true);
+      btnEl.style.background = 'var(--red)';
+      channel.send({ type: 'broadcast', event: 'player_action', payload: { playerId, action: 'ANSWER', value: idx } });
+    }
+  </script>
+</body>
+</html>

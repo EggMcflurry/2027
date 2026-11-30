@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8">
+  <title>Salongen - Le Grand Soir</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <div class="card" id="app">
+    <div class="tricolore-bar"></div>
+
+    <div id="lobby-view">
+      <div class="subtitle">Bienvenue au Salon</div>
+      <h2>KOD: <span id="room-code" style="color: var(--red); font-size: 2.8rem; text-decoration: underline;">----</span></h2>
+      <p>Gå in på mobilen och skriv in koden för att ta plats vid bordet.</p>
+      <div class="player-grid" id="player-list"></div>
+      <button class="btn" id="start-btn" onclick="startNextGame()" disabled>VÄNTAR PÅ GÄSTER...</button>
+    </div>
+
+    <div id="game-view" style="display:none;">
+      <div class="subtitle" id="game-sub">Épreuve</div>
+      <h2 id="game-title">SPELTITEL</h2>
+      <p id="game-desc">Beskrivning</p>
+      <div id="game-arena"></div>
+    </div>
+
+    <div id="result-view" style="display:none;">
+      <div class="subtitle">Les Résultats</div>
+      <h2>🥂 SANTÉ & STRAFFKLUNKAR 🥂</h2>
+      <div id="drink-summary" class="drink-alert"></div>
+      <div id="scoreboard" style="margin: 20px 0;"></div>
+      <button class="btn" onclick="startNextGame()">NÄSTA UTMANING ➡️</button>
+    </div>
+  </div>
+
+  <script src="config.js"></script>
+  <script>
+    const roomCode = generateRoomCode();
+    document.getElementById('room-code').innerText = roomCode;
+
+    let players = {};
+    let currentGameIndex = 0;
+    let gameState = 'LOBBY';
+    let reactionGreenTime = 0;
+
+    const QUIZ_QUESTIONS = [
+      { q: "Vilket land firar nyår först i världen?", opts: ["Kiribati (Line Islands)", "Japan", "Nya Zeeland", "Australien"], correct: 0 },
+      { q: "Vad heter ABBAs klassiska nyårslåt?", opts: ["The Winner Takes It All", "Happy New Year", "Super Trouper", "Gimme! Gimme!"], correct: 1 },
+      { q: "Hur många vindruvor äter man vid tolvslaget i Spanien?", opts: ["10", "12", "24", "7"], correct: 1 },
+      { q: "Vilket djur representerar år 2027 i den kinesiska kalendern?", opts: ["Draken", "Geten / Fåret", "Hästen", "Ormen"], correct: 1 }
+    ];
+
+    const channel = supabaseClient.channel(`room:${roomCode}`, {
+      config: { presence: { key: 'HOST' } }
+    });
+
+    channel
+      .on('presence', { event: 'sync' }, () => {
+        const state = channel.presenceState();
+        Object.keys(state).forEach(key => {
+          if (key !== 'HOST') {
+            const p = state[key][0];
+            if (!players[key]) {
+              players[key] = { id: key, name: p.name, score: 0, progress: 0 };
+            }
+          }
+        });
+        renderLobby();
+      })
+      .on('broadcast', { event: 'player_action' }, ({ payload }) => {
+        handlePlayerAction(payload);
+      })
+      .subscribe();
+
+    function renderLobby() {
+      const list = document.getElementById('player-list');
+      const ids = Object.keys(players);
+      list.innerHTML = ids.map(id => `<div class="player-badge">🎩 ${players[id].name}</div>`).join('');
+      
+      const btn = document.getElementById('start-btn');
+      if (ids.length >= 1) {
+        btn.disabled = false;
+        btn.innerText = `C'EST PARTI ! (${ids.length} SPELARE)`;
+      }
+    }
+
+    function showView(viewId) {
+      ['lobby-view', 'game-view', 'result-view'].forEach(id => {
+        document.getElementById(id).style.display = (id === viewId) ? 'block' : 'none';
+      });
+    }
+
+    function startNextGame() {
+      const games = ['RACE', 'REACTION', 'QUIZ'];
+      const selectedGame = games[currentGameIndex % games.length];
+      currentGameIndex++;
+
+      Object.values(players).forEach(p => {
+        p.progress = 0;
+        p.reactedAt = null;
+        p.falseStart = false;
+        p.answer = null;
+      });
+
+      showView('game-view');
+
+      if (selectedGame === 'RACE') setupRaceGame();
+      if (selectedGame === 'REACTION') setupReactionGame();
+      if (selectedGame === 'QUIZ') setupQuizGame();
+    }
+
+    function setupRaceGame() {
+      gameState = 'RACE';
+      document.getElementById('game-sub').innerText = 'Grand Prix de Minuit';
+      document.getElementById('game-title').innerText = '🏎️ NYÅRS-RALLYT';
+      document.getElementById('game-desc').innerText = 'Trampa växelvis VÄNSTER och HÖGER på mobilen för att nå mållinjen!';
+
+      const arena = document.getElementById('game-arena');
+      arena.innerHTML = `<div class="race-track">` +
+        Object.values(players).map(p => `
+          <div class="lane">
+            <div class="racer" id="racer-${p.id}" style="left: 0%">🏎️ ${p.name}</div>
+          </div>
+        `).join('') + `</div>`;
+
+      channel.send({ type: 'broadcast', event: 'game_start', payload: { game: 'RACE' } });
+    }
+
+    function setupReactionGame() {
+      gameState = 'REACTION_WAIT';
+      document.getElementById('game-sub').innerText = 'Duel au Soleil';
+      document.getElementById('game-title').innerText = '⚡ SNABBASTE HANDEN';
+      document.getElementById('game-desc').innerText = 'Vänta tills skylten blir GRÖN... Tjuvstart ger straffklunk!';
+      document.getElementById('game-arena').innerHTML = `<div id="tv-light" style="height:200px; background:var(--red); color:#FFFDF9; border:3px solid var(--ink); box-shadow:4px 4px 0 var(--ink); border-radius:14px; display:flex; align-items:center; justify-content:center; font-size:2.2rem; font-family:'Abril Fatface';">ATTENDEZ... (VÄNTA)</div>`;
+
+      channel.send({ type: 'broadcast', event: 'game_start', payload: { game: 'REACTION', status: 'WAIT' } });
+
+      const delay = 2500 + Math.random() * 4000;
+      setTimeout(() => {
+        if (gameState !== 'REACTION_WAIT') return;
+        gameState = 'REACTION_GO';
+        reactionGreenTime = performance.now();
+        const light = document.getElementById('tv-light');
+        light.style.background = 'var(--green)';
+        light.innerText = 'ALLEZ ! TRYCK NU !';
+        channel.send({ type: 'broadcast', event: 'reaction_go', payload: {} });
+
+        setTimeout(() => finishReactionGame(), 4000);
+      }, delay);
+    }
+
+    function setupQuizGame() {
+      gameState = 'QUIZ';
+      const qObj = QUIZ_QUESTIONS[Math.floor(Math.random() * QUIZ_QUESTIONS.length)];
+      window.currentQuiz = qObj;
+
+      document.getElementById('game-sub').innerText = 'Culture Générale';
+      document.getElementById('game-title').innerText = '🍾 CHAMPAGNE-QUIZ';
+      document.getElementById('game-desc').innerText = qObj.q;
+      document.getElementById('game-arena').innerHTML = `<h3 id="quiz-timer" style="font-size:3.5rem; color:var(--red);">10</h3>`;
+
+      channel.send({
+        type: 'broadcast',
+        event: 'game_start',
+        payload: { game: 'QUIZ', question: qObj.q, options: qObj.opts }
+      });
+
+      let timeLeft = 10;
+      const timer = setInterval(() => {
+        timeLeft--;
+        const el = document.getElementById('quiz-timer');
+        if (el) el.innerText = timeLeft;
+        if (timeLeft <= 0) {
+          clearInterval(timer);
+          finishQuizGame();
+        }
+      }, 1000);
+    }
+
+    function handlePlayerAction({ playerId, action, value }) {
+      const p = players[playerId];
+      if (!p) return;
+
+      if (gameState === 'RACE' && action === 'STEP') {
+        p.progress = Math.min(100, p.progress + 4);
+        const racerEl = document.getElementById(`racer-${playerId}`);
+        if (racerEl) racerEl.style.left = `${p.progress * 0.85}%`;
+
+        if (p.progress >= 100) {
+          gameState = 'ROUND_OVER';
+          finishRaceGame(p);
+        }
+      }
+
+      if ((gameState === 'REACTION_WAIT' || gameState === 'REACTION_GO') && action === 'TAP') {
+        if (p.reactedAt || p.falseStart) return;
+        if (gameState === 'REACTION_WAIT') {
+          p.falseStart = true;
+        } else {
+          p.reactedAt = Math.round(performance.now() - reactionGreenTime);
+        }
+      }
+
+      if (gameState === 'QUIZ' && action === 'ANSWER') {
+        if (p.answer === null) p.answer = value;
+      }
+    }
+
+    function finishRaceGame(winner) {
+      winner.score += 100;
+      const sorted = Object.values(players).sort((a, b) => a.progress - b.progress);
+      const loser = sorted[0];
+      showResults(`🏆 <b>${winner.name}</b> vann Grand Prix och delar ut <b>3 klunkar</b>!<br>🐢 <b>${loser.name}</b> kom sist och tar <b>2 straffklunkar</b>!`);
+    }
+
+    function finishReactionGame() {
+      if (gameState === 'ROUND_OVER') return;
+      gameState = 'ROUND_OVER';
+      const list = Object.values(players);
+      const falseStarters = list.filter(p => p.falseStart).map(p => p.name);
+      const valid = list.filter(p => p.reactedAt !== null).sort((a, b) => a.reactedAt - b.reactedAt);
+
+      let msg = '';
+      if (valid.length > 0) {
+        valid[0].score += 100;
+        msg += `⚡ <b>${valid[0].name}</b> var snabbast (${valid[0].reactedAt} ms) och delar ut <b>3 klunkar</b>!<br>`;
+      }
+      if (falseStarters.length > 0) {
+        msg += `🚨 Tjuvstart av <b>${falseStarters.join(', ')}</b> – drick <b>2 straffklunkar</b> var!`;
+      } else if (valid.length > 1) {
+        const slowest = valid[valid.length - 1];
+        msg += `🐌 <b>${slowest.name}</b> var segast (${slowest.reactedAt} ms) och tar <b>2 klunkar</b>!`;
+      }
+      showResults(msg || 'Ingen tryckte! Alla höjer glasen och tar en klunk!');
+    }
+
+    function finishQuizGame() {
+      gameState = 'ROUND_OVER';
+      const correctIdx = window.currentQuiz.correct;
+      const losers = [];
+
+      Object.values(players).forEach(p => {
+        if (p.answer === correctIdx) {
+          p.score += 100;
+        } else {
+          losers.push(p.name);
+        }
+      });
+
+      const correctText = window.currentQuiz.opts[correctIdx];
+      let msg = `Rätt svar var: <b>${correctText}</b><br><br>`;
+      if (losers.length > 0) {
+        msg += `❌ Fel svar av <b>${losers.join(', ')}</b> – ta <b>2 klunkar</b>!`;
+      } else {
+        msg += `🥂 Magnifique! Alla svarade rätt – skåla tillsammans!`;
+      }
+      showResults(msg);
+    }
+
+    function showResults(summaryHtml) {
+      channel.send({ type: 'broadcast', event: 'round_over', payload: {} });
+      document.getElementById('drink-summary').innerHTML = summaryHtml;
+
+      const board = Object.values(players)
+        .sort((a, b) => b.score - a.score)
+        .map((p, i) => `<div style="margin:6px 0;">#${i + 1} <b>${p.name}</b> — ${p.score} pts</div>`)
+        .join('');
+      document.getElementById('scoreboard').innerHTML = `<h3>CLASSEMENT</h3>${board}`;
+
+      showView('result-view');
+    }
+  </script>
+</body>
+</html>
